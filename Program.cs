@@ -30,6 +30,9 @@ internal sealed class WidgetSettings
     public int HighThreshold { get; set; } = 70;
     public int MediumThreshold { get; set; } = 30;
     public int LowThreshold { get; set; } = 10;
+    public bool ShowBattery { get; set; } = true;
+    public bool ShowClock { get; set; } = true;
+    public bool ShowMemory { get; set; } = true;
 
     public static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BatteryWidget", "settings.json");
 
@@ -135,6 +138,9 @@ internal sealed class SettingsForm : Form
     private readonly NumericUpDown _right = Number(0, 1000);
     private readonly NumericUpDown _bottom = Number(0, 1000);
     private readonly NumericUpDown _borderWidth = Number(0, 12);
+    private readonly CheckBox _showBattery = new() { Text = "Activada", AutoSize = true };
+    private readonly CheckBox _showClock = new() { Text = "Activada", AutoSize = true };
+    private readonly CheckBox _showMemory = new() { Text = "Activada", AutoSize = true };
     private readonly Button _borderColor = new() { Text = "Elegir color…", AutoSize = true };
     private readonly (string Name, Func<string> Get, Action<string> Set)[] _imageSlots;
 
@@ -143,7 +149,7 @@ internal sealed class SettingsForm : Form
         _settings = settings;
         Text = "Battery Widget — Ajustes"; FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = true; StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(480, 445); Font = new Font("Segoe UI", 9);
+        ClientSize = new Size(480, 520); Font = new Font("Segoe UI", 9);
         _imageSlots = [
             (">70%", () => _settings.ImageFull, v => _settings.ImageFull = v),
             ("31–70%", () => _settings.ImageHigh, v => _settings.ImageHigh = v),
@@ -153,6 +159,9 @@ internal sealed class SettingsForm : Form
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 0, AutoScroll = true };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52));
         Controls.Add(layout);
+        AddRow(layout, "Mostrar porcentaje de batería", _showBattery);
+        AddRow(layout, "Mostrar hora", _showClock);
+        AddRow(layout, "Mostrar uso de memoria RAM", _showMemory);
         AddRow(layout, "Ancho del widget (px)", _width);
         AddRow(layout, "Alto del widget (px)", _height);
         AddRow(layout, "Margen desde la derecha (px)", _right);
@@ -166,6 +175,9 @@ internal sealed class SettingsForm : Form
         };
         foreach (var slot in _imageSlots) AddRow(layout, $"Imagen para {slot.Name}", ImagePicker(slot));
         LoadValues();
+        _showBattery.CheckedChanged += (_, _) => ToggleChanged(_showBattery);
+        _showClock.CheckedChanged += (_, _) => ToggleChanged(_showClock);
+        _showMemory.CheckedChanged += (_, _) => ToggleChanged(_showMemory);
         foreach (var control in new[] { _width, _height, _right, _bottom, _borderWidth })
             control.ValueChanged += (_, _) => { ReadValues(); SaveAndNotify(); };
     }
@@ -190,6 +202,12 @@ internal sealed class SettingsForm : Form
         _width.Value = Clamp(_settings.Width, _width); _height.Value = Clamp(_settings.Height, _height);
         _right.Value = Clamp(_settings.MarginRight, _right); _bottom.Value = Clamp(_settings.MarginBottom, _bottom);
         _borderWidth.Value = Clamp(_settings.BorderWidth, _borderWidth); _borderColor.BackColor = ParseColor(_settings.BorderColor);
+        _showBattery.Checked = _settings.ShowBattery;
+        _showClock.Checked = _settings.ShowClock;
+        _showMemory.Checked = _settings.ShowMemory;
+        UpdateToggleLabel(_showBattery);
+        UpdateToggleLabel(_showClock);
+        UpdateToggleLabel(_showMemory);
     }
 
     private void ReadValues()
@@ -197,9 +215,14 @@ internal sealed class SettingsForm : Form
         _settings.Width = (int)_width.Value; _settings.Height = (int)_height.Value;
         _settings.MarginRight = (int)_right.Value; _settings.MarginBottom = (int)_bottom.Value;
         _settings.BorderWidth = (int)_borderWidth.Value;
+        _settings.ShowBattery = _showBattery.Checked;
+        _settings.ShowClock = _showClock.Checked;
+        _settings.ShowMemory = _showMemory.Checked;
     }
 
     private void SaveAndNotify() { ReadValues(); _settings.Save(); SettingsChanged?.Invoke(this, EventArgs.Empty); }
+    private void ToggleChanged(CheckBox toggle) { UpdateToggleLabel(toggle); SaveAndNotify(); }
+    private static void UpdateToggleLabel(CheckBox toggle) => toggle.Text = toggle.Checked ? "Activada" : "Desactivada";
     private static NumericUpDown Number(int min, int max) => new() { Minimum = min, Maximum = max, Width = 100 };
     private static decimal Clamp(int value, NumericUpDown field) => Math.Clamp(value, (int)field.Minimum, (int)field.Maximum);
     private static Color ParseColor(string value) { try { return ColorTranslator.FromHtml(value); } catch { return Color.LimeGreen; } }
@@ -218,6 +241,7 @@ internal sealed class BatteryForm : Form
     private readonly ToolTip _tip = new() { ShowAlways = true, InitialDelay = 250, ReshowDelay = 100 };
     private Image? _batteryImage;
     private int _percent = -1;
+    private int _memoryPercent = -1;
     private bool _charging, _hasBattery, _pointerOver;
     public WidgetSettings Settings { get; } = WidgetSettings.Load();
     public event EventHandler? OpenSettingsRequested;
@@ -267,24 +291,37 @@ internal sealed class BatteryForm : Form
         using var path = RoundedRect(new Rectangle(2, 2, Width - 5, Height - 5), Math.Min(13, Height / 3));
         e.Graphics.FillPath(shadow, path); e.Graphics.FillPath(fill, path);
         if (Settings.BorderWidth > 0) e.Graphics.DrawPath(border, path);
-        var percentText = _hasBattery ? $"{_percent}%" : "—%";
-        var clockText = DateTime.Now.ToString("HH:mm");
-        using var font = new Font("Segoe UI", Math.Max(12, Math.Min(Height * .32f, 26)), FontStyle.Bold, GraphicsUnit.Pixel);
-        using var clockFont = new Font("Segoe UI", Math.Max(10, Math.Min(Height * .20f, 16)), FontStyle.Regular, GraphicsUnit.Pixel);
-        using var textBrush = new SolidBrush(Color.White);
+        var rows = new List<(string Text, bool Emphasized)>();
+        if (Settings.ShowBattery) rows.Add((_hasBattery ? $"{_percent}%" : "—%", true));
+        if (Settings.ShowClock) rows.Add((DateTime.Now.ToString("HH:mm"), false));
+        if (Settings.ShowMemory) rows.Add((_memoryPercent >= 0 ? $"RAM {_memoryPercent}%" : "RAM —", false));
+
         var imageBox = GetImageBounds();
-        var textArea = new RectangleF(imageBox.Right + 6, 3, Math.Max(10, Width - imageBox.Right - 12), Height - 6);
-        if (_batteryImage is not null) e.Graphics.DrawImage(_batteryImage, imageBox);
-        else
+        var hasBatteryVisual = Settings.ShowBattery;
+        if (hasBatteryVisual)
         {
-            using var dot = new SolidBrush(GetStatusColor());
-            e.Graphics.FillEllipse(dot, imageBox.X + 2, imageBox.Y + imageBox.Height / 2 - 5, 10, 10);
+            if (_batteryImage is not null) e.Graphics.DrawImage(_batteryImage, imageBox);
+            else
+            {
+                using var dot = new SolidBrush(GetStatusColor());
+                e.Graphics.FillEllipse(dot, imageBox.X + 2, imageBox.Y + imageBox.Height / 2 - 5, 10, 10);
+            }
         }
+
+        if (rows.Count == 0) return;
+        var left = hasBatteryVisual ? imageBox.Right + 6 : 8;
+        var textArea = new RectangleF(left, 3, Math.Max(10, Width - left - 8), Height - 6);
+        var rowHeight = textArea.Height / rows.Count;
         using var centered = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
-        var percentArea = new RectangleF(textArea.X, textArea.Y, textArea.Width, textArea.Height * .62f);
-        var clockArea = new RectangleF(textArea.X, textArea.Y + textArea.Height * .58f, textArea.Width, textArea.Height * .38f);
-        e.Graphics.DrawString(percentText, font, textBrush, percentArea, centered);
-        e.Graphics.DrawString(clockText, clockFont, textBrush, clockArea, centered);
+        using var textBrush = new SolidBrush(Color.White);
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            var size = row.Emphasized ? Math.Min(22, rowHeight * .78f) : Math.Min(15, rowHeight * .66f);
+            using var font = new Font("Segoe UI", Math.Max(9, size), row.Emphasized ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+            var rowArea = new RectangleF(textArea.X, textArea.Y + rowHeight * i, textArea.Width, rowHeight);
+            e.Graphics.DrawString(row.Text, font, textBrush, rowArea, centered);
+        }
     }
 
     public void RefreshBattery()
@@ -293,6 +330,8 @@ internal sealed class BatteryForm : Form
         _hasBattery = status.BatteryLifePercent >= 0;
         _percent = _hasBattery ? (int)Math.Round(status.BatteryLifePercent * 100) : -1;
         _charging = status.PowerLineStatus == PowerLineStatus.Online;
+        var memory = new MemoryStatusEx { dwLength = (uint)Marshal.SizeOf<MemoryStatusEx>() };
+        _memoryPercent = GlobalMemoryStatusEx(ref memory) ? (int)memory.dwMemoryLoad : -1;
         LoadBatteryImage(); Invalidate(); EnsureTopmost(); if (_pointerOver) _hoverTimer.Start();
     }
 
@@ -360,6 +399,14 @@ internal sealed class BatteryForm : Form
     private static readonly IntPtr HwndTopmost = new(-1);
     private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoActivate = 0x0010, SwpShowWindow = 0x0040, SwpNoOwnerZOrder = 0x0200;
     [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MemoryStatusEx
+    {
+        public uint dwLength, dwMemoryLoad;
+        public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile;
+        public ulong ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
+    }
+    [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
     [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 }

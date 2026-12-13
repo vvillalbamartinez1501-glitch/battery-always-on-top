@@ -14,7 +14,7 @@ El ejecutable autónomo queda en `bin\Release\net10.0-windows\win-x64\publish\Ba
 
 ## Uso
 
-Al ejecutar, aparece solo el widget y el icono de Battery Widget en el área de notificación. El widget muestra el porcentaje de batería y la hora local en formato de 24 horas. El menú del icono permite abrir los ajustes, mostrar/ocultar el widget, activar el inicio con Windows y salir. Haz clic derecho en el widget para abrir los ajustes. El widget se puede arrastrar para cambiar su ubicación. Mantén el puntero encima para ver el tiempo restante estimado.
+Al ejecutar, aparece solo el widget y el icono de Battery Widget en el área de notificación. El widget puede mostrar el porcentaje de batería, la hora local en formato de 24 horas y el porcentaje de memoria RAM física usada. Cada dato se puede activar o desactivar en Ajustes. El menú del icono permite abrir los ajustes, mostrar/ocultar el widget, activar el inicio con Windows y salir. Haz clic derecho en el widget para abrir los ajustes. El widget se puede arrastrar para cambiar su ubicación. Mantén el puntero encima para ver el tiempo restante estimado.
 
 Los ajustes permiten cambiar tamaño, margen a los bordes, color y grosor del borde, y elegir una imagen distinta para cuatro niveles de batería. Las preferencias se guardan en `%AppData%\BatteryWidget\settings.json`.
 
