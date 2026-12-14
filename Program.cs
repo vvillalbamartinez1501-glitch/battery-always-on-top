@@ -1,5 +1,6 @@
 using System.Drawing.Drawing2D;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Win32;
@@ -25,6 +26,11 @@ internal sealed class WidgetSettings
     public string BorderColor { get; set; } = "#4CAF50";
     public string ChargingColor { get; set; } = "#4CAF50";
     public string DischargingColor { get; set; } = "#FFC107";
+    public string LowBatteryColor { get; set; } = "#FF8F00";
+    public string CriticalBatteryColor { get; set; } = "#F44336";
+    public string BackgroundColor { get; set; } = "#1B1E24";
+    public int BackgroundOpacity { get; set; } = 92;
+    public int TextSize { get; set; } = 17;
     public int BorderWidth { get; set; } = 2;
     public string ImageFull { get; set; } = "";
     public string ImageHigh { get; set; } = "";
@@ -36,6 +42,8 @@ internal sealed class WidgetSettings
     public bool ShowBattery { get; set; } = true;
     public bool ShowClock { get; set; } = true;
     public bool ShowMemory { get; set; } = true;
+    public bool DvdMode { get; set; } = false;
+    public int MotionSpeed { get; set; } = 44;
 
     public static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BatteryWidget", "settings.json");
 
@@ -84,7 +92,7 @@ internal sealed class WidgetContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         _startupItem = new ToolStripMenuItem("Iniciar con Windows", null, ToggleStartup);
         menu.Items.Add(_startupItem);
-        menu.Items.Add("Salir", null, (_, _) => Exit());
+        menu.Items.Add("Cerrar widget", null, (_, _) => Exit());
 
         _tray = new NotifyIcon { Text = "Battery Widget", Icon = SystemIcons.Information, ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => OpenSettings();
@@ -138,12 +146,15 @@ internal sealed class SettingsForm : Form
     public event EventHandler? SettingsChanged;
     private readonly SliderField _width = new(60, 400, "px", 20);
     private readonly SliderField _height = new(36, 240, "px", 12);
+    private readonly SliderField _motionSpeed = new(5, 160, "px/s", 10);
     private readonly SliderField _right = new(0, 1000, "px", 100);
     private readonly SliderField _bottom = new(0, 1000, "px", 100);
     private readonly SliderField _borderWidth = new(0, 12, "px", 1);
     private readonly SliderField _lowThreshold = new(0, 100, "%", 10);
     private readonly SliderField _mediumThreshold = new(0, 100, "%", 10);
     private readonly SliderField _highThreshold = new(0, 100, "%", 10);
+    private readonly SliderField _backgroundOpacity = new(0, 100, "%", 10);
+    private readonly SliderField _textSize = new(8, 36, "px", 2);
     private readonly CheckBox _showBattery = new() { Text = "Activada", AutoSize = true };
     private readonly CheckBox _showClock = new() { Text = "Activada", AutoSize = true };
     private readonly CheckBox _showMemory = new() { Text = "Activada", AutoSize = true };
@@ -151,6 +162,9 @@ internal sealed class SettingsForm : Form
     private readonly (string Name, Func<string> Get, Action<string> Set)[] _imageSlots;
     private readonly Button _chargingColor = new() { Text = "Elegir color…", AutoSize = true, UseVisualStyleBackColor = false };
     private readonly Button _dischargingColor = new() { Text = "Elegir color…", AutoSize = true, UseVisualStyleBackColor = false };
+    private readonly Button _backgroundColor = new() { Text = "Elegir color…", AutoSize = true, UseVisualStyleBackColor = false };
+    private readonly Button _lowBatteryColor = new() { Text = "Elegir color…", AutoSize = true, UseVisualStyleBackColor = false };
+    private readonly Button _criticalBatteryColor = new() { Text = "Elegir color…", AutoSize = true, UseVisualStyleBackColor = false };
     private bool _normalizingThresholds;
 
     public SettingsForm(WidgetSettings settings)
@@ -158,7 +172,7 @@ internal sealed class SettingsForm : Form
         _settings = settings;
         Text = "Battery Widget — Ajustes"; FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = true; StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(540, 690); Font = new Font("Segoe UI", 9);
+        ClientSize = new Size(560, 850); Font = new Font("Segoe UI", 9);
         _imageSlots = [
             ("nivel muy bajo", () => _settings.ImageLow, v => _settings.ImageLow = v),
             ("nivel bajo", () => _settings.ImageMedium, v => _settings.ImageMedium = v),
@@ -173,12 +187,18 @@ internal sealed class SettingsForm : Form
         AddRow(layout, "Mostrar uso de memoria RAM", _showMemory);
         AddRow(layout, "Ancho del widget", _width);
         AddRow(layout, "Alto del widget", _height);
+        AddRow(layout, "Velocidad del movimiento", _motionSpeed);
         AddRow(layout, "Margen desde la derecha", _right);
         AddRow(layout, "Margen desde abajo", _bottom);
         AddRow(layout, "Grosor del borde", _borderWidth);
         AddRow(layout, "Color del borde del widget", _borderColor);
+        AddRow(layout, "Color del fondo", _backgroundColor);
+        AddRow(layout, "Opacidad del fondo", _backgroundOpacity);
+        AddRow(layout, "Tamaño del texto", _textSize);
         AddRow(layout, "Color al cargar", _chargingColor);
         AddRow(layout, "Color al usar la batería", _dischargingColor);
+        AddRow(layout, "Color con batería baja", _lowBatteryColor);
+        AddRow(layout, "Color con batería crítica", _criticalBatteryColor);
         AddRow(layout, "Umbral imagen nivel bajo (%)", _lowThreshold);
         AddRow(layout, "Umbral imagen nivel medio (%)", _mediumThreshold);
         AddRow(layout, "Umbral imagen nivel alto (%)", _highThreshold);
@@ -189,12 +209,15 @@ internal sealed class SettingsForm : Form
         };
         _chargingColor.Click += (_, _) => ChooseColor(_chargingColor, () => _settings.ChargingColor, value => _settings.ChargingColor = value);
         _dischargingColor.Click += (_, _) => ChooseColor(_dischargingColor, () => _settings.DischargingColor, value => _settings.DischargingColor = value);
+        _backgroundColor.Click += (_, _) => ChooseColor(_backgroundColor, () => _settings.BackgroundColor, value => _settings.BackgroundColor = value);
+        _lowBatteryColor.Click += (_, _) => ChooseColor(_lowBatteryColor, () => _settings.LowBatteryColor, value => _settings.LowBatteryColor = value);
+        _criticalBatteryColor.Click += (_, _) => ChooseColor(_criticalBatteryColor, () => _settings.CriticalBatteryColor, value => _settings.CriticalBatteryColor = value);
         foreach (var slot in _imageSlots) AddRow(layout, $"Imagen para {slot.Name}", ImagePicker(slot));
         LoadValues();
         _showBattery.CheckedChanged += (_, _) => ToggleChanged(_showBattery);
         _showClock.CheckedChanged += (_, _) => ToggleChanged(_showClock);
         _showMemory.CheckedChanged += (_, _) => ToggleChanged(_showMemory);
-        foreach (var control in new[] { _width, _height, _right, _bottom, _borderWidth })
+        foreach (var control in new[] { _width, _height, _motionSpeed, _right, _bottom, _borderWidth, _backgroundOpacity, _textSize })
             control.ValueChanged += (_, _) => SaveAndNotify();
         _lowThreshold.ValueChanged += (_, _) => ThresholdChanged(_lowThreshold);
         _mediumThreshold.ValueChanged += (_, _) => ThresholdChanged(_mediumThreshold);
@@ -203,17 +226,60 @@ internal sealed class SettingsForm : Form
 
     private Control ImagePicker((string Name, Func<string> Get, Action<string> Set) slot)
     {
-        var panel = new FlowLayoutPanel { AutoSize = true, WrapContents = false };
-        var label = new Label { AutoSize = true, MaximumSize = new Size(180, 0), Text = Path.GetFileName(slot.Get()) is { Length: > 0 } name ? name : "(sin imagen)", Padding = new Padding(0, 7, 0, 0) };
+        var panel = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 3, 0, 3) };
+        var dropArea = new Panel
+        {
+            AllowDrop = true, BorderStyle = BorderStyle.FixedSingle, Size = new Size(176, 52),
+            BackColor = SystemColors.ControlLight
+        };
+        var label = new Label
+        {
+            AllowDrop = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+            Text = DropLabel(slot.Get()), Padding = new Padding(4), AutoEllipsis = true
+        };
+        dropArea.Controls.Add(label);
         var button = new Button { Text = "Elegir…", AutoSize = true };
+        void SetImage(string path)
+        {
+            slot.Set(path);
+            label.Text = DropLabel(path);
+            SaveAndNotify();
+        }
         button.Click += (_, _) =>
         {
             using var dialog = new OpenFileDialog { Filter = "Imágenes|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico|Todos los archivos|*.*", Title = $"Imagen para {slot.Name}" };
-            if (dialog.ShowDialog(this) == DialogResult.OK) { slot.Set(dialog.FileName); label.Text = Path.GetFileName(dialog.FileName); SaveAndNotify(); }
+            if (dialog.ShowDialog(this) == DialogResult.OK) SetImage(dialog.FileName);
         };
         var clear = new Button { Text = "×", AutoSize = true };
-        clear.Click += (_, _) => { slot.Set(""); label.Text = "(sin imagen)"; SaveAndNotify(); };
-        panel.Controls.Add(label); panel.Controls.Add(button); panel.Controls.Add(clear); return panel;
+        clear.Click += (_, _) => SetImage("");
+        ConfigureImageDrop(dropArea, SetImage);
+        ConfigureImageDrop(label, SetImage);
+        panel.Controls.Add(dropArea); panel.Controls.Add(button); panel.Controls.Add(clear); return panel;
+    }
+
+    private static string DropLabel(string path) => string.IsNullOrWhiteSpace(path)
+        ? "Arrastra una imagen aquí"
+        : $"{Path.GetFileName(path)}\nSuelta otra para cambiar";
+
+    private static void ConfigureImageDrop(Control target, Action<string> setImage)
+    {
+        target.DragEnter += (_, e) =>
+        {
+            var file = GetDroppedImage(e.Data);
+            e.Effect = file is null ? DragDropEffects.None : DragDropEffects.Copy;
+        };
+        target.DragDrop += (_, e) =>
+        {
+            var file = GetDroppedImage(e.Data);
+            if (file is not null) setImage(file);
+        };
+    }
+
+    private static string? GetDroppedImage(IDataObject? data)
+    {
+        if (data?.GetData(DataFormats.FileDrop) is not string[] files) return null;
+        var supported = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".ico" };
+        return files.FirstOrDefault(file => File.Exists(file) && supported.Contains(Path.GetExtension(file)));
     }
 
     private void ChooseColor(Button button, Func<string> getColor, Action<string> setColor)
@@ -260,8 +326,11 @@ internal sealed class SettingsForm : Form
     private void LoadValues()
     {
         _width.Value = _settings.Width; _height.Value = _settings.Height;
+        _motionSpeed.Value = Math.Clamp(_settings.MotionSpeed, 5, 160);
         _right.Value = _settings.MarginRight; _bottom.Value = _settings.MarginBottom;
         _borderWidth.Value = _settings.BorderWidth;
+        _backgroundOpacity.Value = Math.Clamp(_settings.BackgroundOpacity, 0, 100);
+        _textSize.Value = Math.Clamp(_settings.TextSize, 8, 36);
         _settings.LowThreshold = Math.Clamp(_settings.LowThreshold, 0, 98);
         _settings.MediumThreshold = Math.Clamp(_settings.MediumThreshold, _settings.LowThreshold + 1, 99);
         _settings.HighThreshold = Math.Clamp(_settings.HighThreshold, _settings.MediumThreshold + 1, 100);
@@ -271,6 +340,9 @@ internal sealed class SettingsForm : Form
         _borderColor.BackColor = ParseColor(_settings.BorderColor);
         _chargingColor.BackColor = ParseColor(_settings.ChargingColor);
         _dischargingColor.BackColor = ParseColor(_settings.DischargingColor);
+        _backgroundColor.BackColor = ParseColor(_settings.BackgroundColor);
+        _lowBatteryColor.BackColor = ParseColor(_settings.LowBatteryColor);
+        _criticalBatteryColor.BackColor = ParseColor(_settings.CriticalBatteryColor);
         _showBattery.Checked = _settings.ShowBattery;
         _showClock.Checked = _settings.ShowClock;
         _showMemory.Checked = _settings.ShowMemory;
@@ -282,8 +354,11 @@ internal sealed class SettingsForm : Form
     private void ReadValues()
     {
         _settings.Width = _width.Value; _settings.Height = _height.Value;
+        _settings.MotionSpeed = _motionSpeed.Value;
         _settings.MarginRight = _right.Value; _settings.MarginBottom = _bottom.Value;
         _settings.BorderWidth = _borderWidth.Value;
+        _settings.BackgroundOpacity = _backgroundOpacity.Value;
+        _settings.TextSize = _textSize.Value;
         _settings.LowThreshold = _lowThreshold.Value;
         _settings.MediumThreshold = _mediumThreshold.Value;
         _settings.HighThreshold = _highThreshold.Value;
@@ -348,11 +423,14 @@ internal sealed class SliderField : UserControl
 internal sealed class BatteryForm : Form
 {
     private readonly System.Windows.Forms.Timer _hoverTimer = new() { Interval = 1200 };
+    private readonly System.Windows.Forms.Timer _motionTimer = new() { Interval = 33 };
     private readonly ToolTip _tip = new() { ShowAlways = true, InitialDelay = 250, ReshowDelay = 100 };
     private Image? _batteryImage;
     private int _percent = -1;
     private int _memoryPercent = -1;
     private bool _charging, _hasBattery, _pointerOver;
+    private double _motionX, _motionY, _velocityX = 44, _velocityY = 31;
+    private long _lastMotionTimestamp;
     public WidgetSettings Settings { get; } = WidgetSettings.Load();
     public event EventHandler? OpenSettingsRequested;
 
@@ -362,14 +440,17 @@ internal sealed class BatteryForm : Form
         Size = new Size(Settings.Width, Settings.Height); BackColor = Color.Magenta; TransparencyKey = Color.Magenta;
         DoubleBuffered = true; SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer, true);
         _hoverTimer.Tick += (_, _) => { _hoverTimer.Stop(); ShowEstimate(); };
+        _motionTimer.Tick += (_, _) => MoveWidget();
         MouseEnter += (_, _) => { _pointerOver = true; _hoverTimer.Start(); };
         MouseLeave += (_, _) => { _pointerOver = false; _hoverTimer.Stop(); _tip.Hide(this); };
         MouseDown += (_, e) =>
         {
+            if (e.Button == MouseButtons.Left && MotionSwitchBounds.Contains(e.Location)) { ToggleMotion(); return; }
             if (e.Button == MouseButtons.Right) { OpenSettingsRequested?.Invoke(this, EventArgs.Empty); return; }
-            if (e.Button == MouseButtons.Left) DragWindow();
+            if (e.Button == MouseButtons.Left && !Settings.DvdMode) DragWindow();
         };
         ApplySettings(); RefreshBattery();
+        if (Settings.DvdMode) StartMotion();
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -383,7 +464,12 @@ internal sealed class BatteryForm : Form
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
-        if (Visible && IsHandleCreated) EnsureTopmost();
+        if (Visible && IsHandleCreated)
+        {
+            EnsureTopmost();
+            if (Settings.DvdMode) StartMotion();
+        }
+        else _motionTimer.Stop();
     }
 
     public void EnsureTopmost()
@@ -396,7 +482,8 @@ internal sealed class BatteryForm : Form
     {
         base.OnPaint(e); e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         using var shadow = new SolidBrush(Color.FromArgb(110, 0, 0, 0));
-        using var fill = new SolidBrush(Color.FromArgb(235, 27, 30, 36));
+        var fillColor = ParseColor(Settings.BackgroundColor);
+        using var fill = new SolidBrush(Color.FromArgb((int)Math.Round(Settings.BackgroundOpacity * 255d / 100d), fillColor));
         using var border = new Pen(ParseColor(Settings.BorderColor), Settings.BorderWidth);
         using var path = RoundedRect(new Rectangle(2, 2, Width - 5, Height - 5), Math.Min(13, Height / 3));
         e.Graphics.FillPath(shadow, path); e.Graphics.FillPath(fill, path);
@@ -424,7 +511,7 @@ internal sealed class BatteryForm : Form
             }
         }
 
-        if (rows.Count == 0) return;
+        if (rows.Count == 0) { DrawMotionSwitch(e.Graphics); return; }
         var left = hasBatteryVisual ? imageBox.Right + 6 : 8;
         var textArea = new RectangleF(left, 3, Math.Max(10, Width - left - 8), Height - 6);
         var rowHeight = textArea.Height / rows.Count;
@@ -433,11 +520,17 @@ internal sealed class BatteryForm : Form
         for (var i = 0; i < rows.Count; i++)
         {
             var row = rows[i];
-            var size = row.Emphasized ? Math.Min(22, rowHeight * .78f) : Math.Min(15, rowHeight * .66f);
-            using var font = new Font("Segoe UI", Math.Max(9, size), row.Emphasized ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
             var rowArea = new RectangleF(textArea.X, textArea.Y + rowHeight * i, textArea.Width, rowHeight);
+            if (MotionSwitchBounds.IntersectsWith(Rectangle.Ceiling(rowArea)))
+                rowArea.Width = Math.Max(10, MotionSwitchBounds.Left - rowArea.X - 3);
+            var size = Math.Min(Settings.TextSize, row.Emphasized ? rowHeight * .88f : rowHeight * .78f);
+            using var measureFont = new Font("Segoe UI", Math.Max(9, size), FontStyle.Regular, GraphicsUnit.Pixel);
+            var measured = e.Graphics.MeasureString(row.Text, measureFont).Width;
+            if (measured > rowArea.Width) size = Math.Max(8, size * rowArea.Width / measured);
+            using var font = new Font("Segoe UI", Math.Max(9, size), row.Emphasized ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
             e.Graphics.DrawString(row.Text, font, textBrush, rowArea, centered);
         }
+        DrawMotionSwitch(e.Graphics);
     }
 
     public void RefreshBattery()
@@ -453,7 +546,97 @@ internal sealed class BatteryForm : Form
 
     public void ApplySettings()
     {
-        Size = new Size(Settings.Width, Settings.Height); PlaceAtBottomRight(); LoadBatteryImage(); Invalidate();
+        Size = new Size(Settings.Width, Settings.Height);
+        ApplyMotionSpeed();
+        if (_motionTimer.Enabled)
+        {
+            var area = Screen.FromRectangle(Bounds).WorkingArea;
+            _motionX = Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - Width));
+            _motionY = Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - Height));
+            Location = new Point((int)_motionX, (int)_motionY);
+        }
+        else PlaceAtBottomRight();
+        LoadBatteryImage(); Invalidate();
+    }
+
+    private Rectangle MotionSwitchBounds => new(Width - 30, 4, 24, 14);
+
+    private void DrawMotionSwitch(Graphics graphics)
+    {
+        var bounds = MotionSwitchBounds;
+        using var track = new SolidBrush(Settings.DvdMode ? Color.FromArgb(72, 187, 120) : Color.FromArgb(92, 96, 104));
+        using var knob = new SolidBrush(Color.White);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        using var trackPath = RoundedRect(bounds, 7);
+        graphics.FillPath(track, trackPath);
+        var knobX = Settings.DvdMode ? bounds.Right - 11 : bounds.Left + 2;
+        graphics.FillEllipse(knob, knobX, bounds.Top + 2, 10, 10);
+    }
+
+    private void ToggleMotion()
+    {
+        Settings.DvdMode = !Settings.DvdMode;
+        Settings.Save();
+        if (Settings.DvdMode) StartMotion();
+        else
+        {
+            _motionTimer.Stop();
+            SaveCurrentPosition();
+        }
+        _tip.Hide(this);
+        Invalidate();
+    }
+
+    private void StartMotion()
+    {
+        if (!Visible || _motionTimer.Enabled) return;
+        ApplyMotionSpeed();
+        _motionX = Left;
+        _motionY = Top;
+        _lastMotionTimestamp = Stopwatch.GetTimestamp();
+        _motionTimer.Start();
+    }
+
+    private void ApplyMotionSpeed()
+    {
+        var directionX = Math.Sign(_velocityX);
+        var directionY = Math.Sign(_velocityY);
+        _velocityX = (directionX == 0 ? 1 : directionX) * Settings.MotionSpeed;
+        _velocityY = (directionY == 0 ? 1 : directionY) * Settings.MotionSpeed * .7;
+    }
+
+    private void MoveWidget()
+    {
+        var now = Stopwatch.GetTimestamp();
+        var elapsed = Math.Clamp(Stopwatch.GetElapsedTime(_lastMotionTimestamp, now).TotalSeconds, 0, 0.1);
+        _lastMotionTimestamp = now;
+        var area = Screen.FromRectangle(Bounds).WorkingArea;
+        var minX = area.Left;
+        var maxX = Math.Max(minX, area.Right - Width);
+        var minY = area.Top;
+        var maxY = Math.Max(minY, area.Bottom - Height);
+        _motionX = Bounce(_motionX + _velocityX * elapsed, minX, maxX, ref _velocityX);
+        _motionY = Bounce(_motionY + _velocityY * elapsed, minY, maxY, ref _velocityY);
+        Location = new Point((int)Math.Round(_motionX), (int)Math.Round(_motionY));
+    }
+
+    private static double Bounce(double position, double min, double max, ref double velocity)
+    {
+        if (max <= min) { velocity = 0; return min; }
+        while (position < min || position > max)
+        {
+            if (position < min) { position = min + (min - position); velocity = Math.Abs(velocity); }
+            else { position = max - (position - max); velocity = -Math.Abs(velocity); }
+        }
+        return position;
+    }
+
+    private void SaveCurrentPosition()
+    {
+        var area = Screen.FromRectangle(Bounds).WorkingArea;
+        Settings.MarginRight = Math.Max(0, area.Right - Bounds.Right);
+        Settings.MarginBottom = Math.Max(0, area.Bottom - Bounds.Bottom);
+        Settings.Save();
     }
 
     private Rectangle GetImageBounds()
@@ -476,8 +659,8 @@ internal sealed class BatteryForm : Form
     private Color GetStatusColor()
     {
         if (!_hasBattery) return Color.Gray;
-        if (_percent <= 10) return Color.FromArgb(244, 67, 54);
-        if (!_charging && _percent <= 20) return Color.FromArgb(255, 143, 0);
+        if (_percent <= 10) return ParseColor(Settings.CriticalBatteryColor);
+        if (!_charging && _percent <= 20) return ParseColor(Settings.LowBatteryColor);
         if (_charging) return ParseColor(Settings.ChargingColor);
         return ParseColor(Settings.DischargingColor);
     }
@@ -485,6 +668,12 @@ internal sealed class BatteryForm : Form
     private void ShowEstimate()
     {
         if (!_pointerOver) return;
+        var pointer = PointToClient(Cursor.Position);
+        if (MotionSwitchBounds.Contains(pointer))
+        {
+            _tip.Show(Settings.DvdMode ? "Movimiento DVD activado — clic para detener" : "Movimiento DVD desactivado — clic para activar", this, Width - 35, 20, 3500);
+            return;
+        }
         var status = SystemInformation.PowerStatus;
         var seconds = _charging ? status.BatteryFullLifetime : status.BatteryLifeRemaining;
         var estimate = seconds < 0 ? "Tiempo restante no disponible" : $"Tiempo estimado: {TimeSpan.FromSeconds(seconds):h\\:mm} h";
@@ -511,7 +700,7 @@ internal sealed class BatteryForm : Form
         path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90); path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90); path.CloseFigure(); return path;
     }
 
-    protected override void Dispose(bool disposing) { if (disposing) { _batteryImage?.Dispose(); _hoverTimer.Dispose(); _tip.Dispose(); } base.Dispose(disposing); }
+    protected override void Dispose(bool disposing) { if (disposing) { _batteryImage?.Dispose(); _hoverTimer.Dispose(); _motionTimer.Dispose(); _tip.Dispose(); } base.Dispose(disposing); }
     private static readonly IntPtr HwndTopmost = new(-1);
     private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoActivate = 0x0010, SwpShowWindow = 0x0040, SwpNoOwnerZOrder = 0x0200;
     [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
