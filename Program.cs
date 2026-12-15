@@ -44,6 +44,7 @@ internal sealed class WidgetSettings
     public bool ShowMemory { get; set; } = true;
     public bool DvdMode { get; set; } = false;
     public int MotionSpeed { get; set; } = 44;
+    public List<WidgetImageRule> ImageRules { get; set; } = [];
 
     public static string FilePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "BatteryWidget", "settings.json");
 
@@ -64,6 +65,22 @@ internal sealed class WidgetSettings
     }
 
     public string ImageFor(int percent) => percent <= LowThreshold ? ImageLow : percent <= MediumThreshold ? ImageMedium : percent <= HighThreshold ? ImageHigh : ImageFull;
+
+    public string? RuleImageFor(int battery, int memory, DateTime now)
+    {
+        foreach (var rule in ImageRules ?? [])
+        {
+            var matches = rule.Kind switch
+            {
+                ImageRuleKind.Battery => battery >= 0 && battery == rule.Value,
+                ImageRuleKind.Memory => memory >= 0 && memory == rule.Value,
+                ImageRuleKind.Time => now.Hour * 60 + now.Minute == rule.Value,
+                _ => false
+            };
+            if (matches && !string.IsNullOrWhiteSpace(rule.ImagePath) && File.Exists(rule.ImagePath)) return rule.ImagePath;
+        }
+        return null;
+    }
 }
 
 internal sealed class WidgetContext : ApplicationContext
@@ -89,6 +106,7 @@ internal sealed class WidgetContext : ApplicationContext
         menu.Items.Add("Abrir aplicación", null, (_, _) => OpenSettings());
         menu.Items.Add("Mostrar widget", null, (_, _) => ShowWidget());
         menu.Items.Add("Ocultar widget", null, (_, _) => _widget.Hide());
+        menu.Items.Add("Activar No molestar", null, async (_, _) => await WindowsDoNotDisturb.ActivateAsync());
         menu.Items.Add(new ToolStripSeparator());
         _startupItem = new ToolStripMenuItem("Iniciar con Windows", null, ToggleStartup);
         menu.Items.Add(_startupItem);
@@ -202,6 +220,23 @@ internal sealed class SettingsForm : Form
         AddRow(layout, "Umbral imagen nivel bajo (%)", _lowThreshold);
         AddRow(layout, "Umbral imagen nivel medio (%)", _mediumThreshold);
         AddRow(layout, "Umbral imagen nivel alto (%)", _highThreshold);
+        var exactImages = new Button { Text = "Editar reglas de imagen…", AutoSize = true };
+        AddRow(layout, "Imágenes por valor exacto", exactImages);
+        exactImages.Click += (_, _) =>
+        {
+            using var editor = new ImageRulesForm(_settings.ImageRules ?? []);
+            if (editor.ShowDialog(this) != DialogResult.OK) return;
+            _settings.ImageRules = editor.Rules;
+            SaveAndNotify();
+        };
+        var doNotDisturb = new Button { Text = "Activar No molestar", AutoSize = true };
+        AddRow(layout, "Notificaciones de Windows", doNotDisturb);
+        doNotDisturb.Click += async (_, _) =>
+        {
+            doNotDisturb.Enabled = false;
+            try { await WindowsDoNotDisturb.ActivateAsync(this); }
+            finally { doNotDisturb.Enabled = true; }
+        };
         _borderColor.Click += (_, _) =>
         {
             using var dialog = new ColorDialog { Color = ParseColor(_settings.BorderColor), FullOpen = true };
@@ -247,7 +282,7 @@ internal sealed class SettingsForm : Form
         }
         button.Click += (_, _) =>
         {
-            using var dialog = new OpenFileDialog { Filter = "Imágenes|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico|Todos los archivos|*.*", Title = $"Imagen para {slot.Name}" };
+            using var dialog = new System.Windows.Forms.OpenFileDialog { Filter = "Imágenes|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico|Todos los archivos|*.*", Title = $"Imagen para {slot.Name}" };
             if (dialog.ShowDialog(this) == DialogResult.OK) SetImage(dialog.FileName);
         };
         var clear = new Button { Text = "×", AutoSize = true };
@@ -426,6 +461,8 @@ internal sealed class BatteryForm : Form
     private readonly System.Windows.Forms.Timer _motionTimer = new() { Interval = 33 };
     private readonly ToolTip _tip = new() { ShowAlways = true, InitialDelay = 250, ReshowDelay = 100 };
     private Image? _batteryImage;
+    private string _loadedImagePath = "";
+    private bool _usingRuleImage;
     private int _percent = -1;
     private int _memoryPercent = -1;
     private bool _charging, _hasBattery, _pointerOver;
@@ -494,8 +531,8 @@ internal sealed class BatteryForm : Form
         if (Settings.ShowMemory) rows.Add((_memoryPercent >= 0 ? $"RAM {_memoryPercent}%" : "RAM —", false));
 
         var imageBox = GetImageBounds();
-        var hasBatteryVisual = Settings.ShowBattery;
-        if (hasBatteryVisual)
+        var showImage = Settings.ShowBattery || _usingRuleImage;
+        if (showImage)
         {
             if (_batteryImage is not null)
             {
@@ -512,7 +549,7 @@ internal sealed class BatteryForm : Form
         }
 
         if (rows.Count == 0) { DrawMotionSwitch(e.Graphics); return; }
-        var left = hasBatteryVisual ? imageBox.Right + 6 : 8;
+        var left = showImage ? imageBox.Right + 6 : 8;
         var textArea = new RectangleF(left, 3, Math.Max(10, Width - left - 8), Height - 6);
         var rowHeight = textArea.Height / rows.Count;
         using var centered = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter };
@@ -647,13 +684,17 @@ internal sealed class BatteryForm : Form
 
     private void LoadBatteryImage()
     {
-        var path = Settings.ImageFor(Math.Max(0, _percent));
+        var rulePath = Settings.RuleImageFor(_hasBattery ? _percent : -1, _memoryPercent, DateTime.Now);
+        var path = rulePath ?? (Settings.ShowBattery && _hasBattery ? Settings.ImageFor(_percent) : "");
+        _usingRuleImage = rulePath is not null;
+        if (path == _loadedImagePath) return;
         Image? next = null;
         if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
         {
             try { using var source = Image.FromFile(path); next = new Bitmap(source); } catch { }
         }
-        var old = _batteryImage; _batteryImage = next; old?.Dispose();
+        var old = _batteryImage; _batteryImage = next; _loadedImagePath = path; old?.Dispose();
+        if (next is null) _usingRuleImage = false;
     }
 
     private Color GetStatusColor()

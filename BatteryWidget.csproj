@@ -10,4 +10,7 @@
     <AssemblyName>BatteryWidget</AssemblyName>
     <RootNamespace>BatteryWidget</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App.WPF" />
+  </ItemGroup>
 </Project>

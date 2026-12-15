@@ -18,4 +18,8 @@ Al ejecutar, aparece solo el widget y el icono de Battery Widget en el área de 
 
 Los ajustes permiten cambiar tamaño, velocidad de movimiento, margen, opacidad y tamaño del texto con barras deslizantes; personalizar fondo y borde; asignar colores para carga, descarga, batería baja y crítica; y elegir una imagen distinta para cuatro niveles configurables de batería. Se puede seleccionar cada imagen con el botón o arrastrarla desde el Explorador a su zona de destino. El contorno de la imagen refleja el estado actual de la batería. Las preferencias se guardan en `%AppData%\BatteryWidget\settings.json`.
 
+En **Editar reglas de imagen** puedes asignar imágenes a porcentajes exactos de batería o RAM y a una hora concreta con precisión de un minuto. Si coinciden varias reglas, se usa la primera de la lista. Puedes cambiar su orden con los botones Subir y Bajar. Cuando ninguna coincide, se usan las imágenes de los niveles de batería.
+
+**Activar No molestar** está disponible en Ajustes y en el menú de la bandeja. Abre la configuración de notificaciones de Windows e intenta activar el modo mediante la interfaz de Windows. Si no puede confirmar el cambio, muestra un aviso para activarlo manualmente. Windows puede seguir mostrando las notificaciones prioritarias que tengas permitidas.
+
 El color indica el estado: verde cargando, amarillo descargando, naranja con batería baja (20% o menos) y rojo en nivel crítico (10% o menos).
