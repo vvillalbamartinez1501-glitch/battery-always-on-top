@@ -482,6 +482,7 @@ internal sealed class BatteryForm : Form
         MouseLeave += (_, _) => { _pointerOver = false; _hoverTimer.Stop(); _tip.Hide(this); };
         MouseDown += (_, e) =>
         {
+            if (e.Button == MouseButtons.Left && ScreenOffButtonBounds.Contains(e.Location)) { TurnOffScreen(); return; }
             if (e.Button == MouseButtons.Left && MotionSwitchBounds.Contains(e.Location)) { ToggleMotion(); return; }
             if (e.Button == MouseButtons.Right) { OpenSettingsRequested?.Invoke(this, EventArgs.Empty); return; }
             if (e.Button == MouseButtons.Left && !Settings.DvdMode) DragWindow();
@@ -558,6 +559,12 @@ internal sealed class BatteryForm : Form
         {
             var row = rows[i];
             var rowArea = new RectangleF(textArea.X, textArea.Y + rowHeight * i, textArea.Width, rowHeight);
+            if (Settings.ShowMemory && i == rows.Count - 1)
+            {
+                DrawScreenOffButton(e.Graphics, ScreenOffButtonBounds);
+                rowArea.X = ScreenOffButtonBounds.Right + 4;
+                rowArea.Width = Math.Max(10, textArea.Right - rowArea.X);
+            }
             if (MotionSwitchBounds.IntersectsWith(Rectangle.Ceiling(rowArea)))
                 rowArea.Width = Math.Max(10, MotionSwitchBounds.Left - rowArea.X - 3);
             var size = Math.Min(Settings.TextSize, row.Emphasized ? rowHeight * .88f : rowHeight * .78f);
@@ -597,6 +604,35 @@ internal sealed class BatteryForm : Form
     }
 
     private Rectangle MotionSwitchBounds => new(Width - 30, 4, 24, 14);
+
+    private Rectangle ScreenOffButtonBounds
+    {
+        get
+        {
+            if (!Settings.ShowMemory) return Rectangle.Empty;
+            var rowCount = (Settings.ShowBattery ? 1 : 0) + (Settings.ShowClock ? 1 : 0) + (Settings.ShowMemory ? 1 : 0);
+            var memoryRow = rowCount - 1;
+            var imageBox = GetImageBounds();
+            var left = Settings.ShowBattery || _usingRuleImage ? imageBox.Right + 6 : 8;
+            var rowHeight = (Height - 6f) / Math.Max(1, rowCount);
+            var side = Math.Clamp((int)Math.Min(18, rowHeight - 2), 12, 18);
+            return new Rectangle((int)left, (int)(3 + rowHeight * memoryRow + (rowHeight - side) / 2), side, side);
+        }
+    }
+
+    private static void DrawScreenOffButton(Graphics graphics, Rectangle bounds)
+    {
+        using var pen = new Pen(Color.White, 1.8f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        var centerX = bounds.Left + bounds.Width / 2f;
+        var centerY = bounds.Top + bounds.Height / 2f;
+        graphics.DrawArc(pen, bounds.Left + 2, bounds.Top + 2, bounds.Width - 4, bounds.Height - 4, 42, 276);
+        graphics.DrawLine(pen, centerX, bounds.Top + 1, centerX, centerY + 1);
+    }
+
+    private static void TurnOffScreen()
+    {
+        SendMessage(new IntPtr(0xffff), 0x0112, (IntPtr)0xF170, (IntPtr)2);
+    }
 
     private void DrawMotionSwitch(Graphics graphics)
     {
@@ -710,6 +746,11 @@ internal sealed class BatteryForm : Form
     {
         if (!_pointerOver) return;
         var pointer = PointToClient(Cursor.Position);
+        if (Settings.ShowMemory && ScreenOffButtonBounds.Contains(pointer))
+        {
+            _tip.Show("Apagar pantalla", this, ScreenOffButtonBounds.Left, ScreenOffButtonBounds.Bottom, 2500);
+            return;
+        }
         if (MotionSwitchBounds.Contains(pointer))
         {
             _tip.Show(Settings.DvdMode ? "Movimiento DVD activado — clic para detener" : "Movimiento DVD desactivado — clic para activar", this, Width - 35, 20, 3500);
